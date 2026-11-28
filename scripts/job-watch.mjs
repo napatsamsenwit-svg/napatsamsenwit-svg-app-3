@@ -190,7 +190,7 @@ async function lineQuota() {
   } catch { return null; }
 }
 
-const fmt = (j) => `[${j.site}] ${j.text}${j.seats ? ` · เหลือ ${j.seats} ที่` : ""}\n${j.link}${watchNotes(j.text).map((n) => `\n📝 รีวิว/จุดเด่น: ${n}`).join("")}`;
+const fmt = (j) => `[${j.site}] ${j.text}${j.seats ? ` · 🪑 เหลือ ${j.seats} ที่` : " · 🪑 เว็บไม่ระบุจำนวนที่"}\n${j.link}${watchNotes(j.text).map((n) => `\n📝 รีวิว/จุดเด่น: ${n}`).join("")}`;
 
 // ---------- โหมดดึงข้อมูล Acadex บน Mac ----------
 if (process.argv.includes("--fetch-acadex")) {
