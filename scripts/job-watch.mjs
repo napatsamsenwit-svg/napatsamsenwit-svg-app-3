@@ -388,7 +388,7 @@ for (const j of reopened) {
 }
 
 // ---------- สรุปรายวัน + เตือนวันสำคัญ (รันตอน 8 โมงเช้า) ----------
-if (process.env.LINE_DAILY) {
+if (process.env.LINE_DAILY && CFG.dailySummary !== false) {
   const ict = new Date(Date.now() + 7 * 3600e3);
   const today = ict.toISOString().slice(0, 10);
   const since = Date.now() - DAY;
