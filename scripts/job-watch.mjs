@@ -274,6 +274,8 @@ let state = existsSync(STATE) ? JSON.parse(readFileSync(STATE, "utf8")) : {};
 if (!state.jobs) state = { jobs: {}, seeded: {}, blocked: state.blocked ?? {}, events: [], reminders: {} }; // ย้ายจากแบบเก่า: รอบนี้เก็บค่าเริ่มต้นเงียบ ๆ
 state.events ??= []; state.reminders ??= {}; state.blocked ??= {}; state.failN ??= {}; state.posts ??= {};
 
+const norm = (x) => String(x).toLowerCase().replace(/\s/g, "");
+const allowed = (site) => !CFG.alertSites || CFG.alertSites.some((x) => norm(x) === norm(site)); // แจ้งเตือนเฉพาะเว็บที่เลือกไว้ใน config (alertSites)
 const fresh = [], reopened = [], alerts = [], pub = []; // alerts = ข้อความระบบ (ถึงเจ้าของคนเดียว), pub = แจ้งงาน (ถึงเพื่อนทุกคน)
 results.forEach((res, i) => {
   const name = names[i];
@@ -281,14 +283,14 @@ results.forEach((res, i) => {
     const why = String(res.reason?.message ?? res.reason ?? `เจอแค่ ${res.value.length} งาน`);
     console.error(`${name}: อ่านไม่สำเร็จหรือหน้าเว็บเปลี่ยน`, why);
     state.failN[name] = (state.failN[name] ?? 0) + 1;
-    if (state.failN[name] >= 3 && !state.blocked[name]) { // พังติดกัน 3 รอบถึงแจ้ง (กันสัญญาณสะดุดชั่วคราว) และแจ้งครั้งเดียว
+    if (state.failN[name] >= 3 && !state.blocked[name] && allowed(name)) { // พังติดกัน 3 รอบถึงแจ้ง (กันสัญญาณสะดุดชั่วคราว) และแจ้งครั้งเดียว
       state.blocked[name] = true;
       alerts.push(`⚠️ เช็กเว็บ ${name} ไม่ได้ (${why})${/40[13]|429/.test(why) ? "\nเว็บอาจบล็อกเราอยู่" : ""}`);
     }
     return;
   }
   state.failN[name] = 0;
-  if (state.blocked[name]) { delete state.blocked[name]; alerts.push(`✅ เว็บ ${name} กลับมาเช็กได้ปกติแล้ว`); }
+  if (state.blocked[name]) { delete state.blocked[name]; if (allowed(name)) alerts.push(`✅ เว็บ ${name} กลับมาเช็กได้ปกติแล้ว`); }
   const first = !state.seeded[name];
   // แถวที่รหัสซ้ำกัน (ตำแหน่งเดียวกันลงหลายแถว) รวมเป็นงานเดียว ถือว่าเปิดถ้ามีแถวใดแถวหนึ่งเปิด กันป้ายเปิด/เต็มสลับไปมา
   const uniq = new Map();
@@ -298,11 +300,11 @@ results.forEach((res, i) => {
     const meta = { t: j.text.split("\n")[0].slice(0, 90), l: j.link, f: isFav(j) ? 1 : 0, s: j.site };
     if (!prev) {
       state.jobs[j.key] = { ...meta, first: now, tracked: !first, open: j.open, fullAt: null, reopens: 0 };
-      if (!first) fresh.push(j);
+      if (!first && allowed(j.site)) fresh.push(j);
     } else {
       Object.assign(prev, meta);
       if (prev.open && !j.open) { prev.open = false; prev.fullAt = now; }
-      else if (!prev.open && j.open) { prev.open = true; prev.reopens++; prev.reopenedAt = now; reopened.push(j); state.events.push({ k: j.key, at: now }); }
+      else if (!prev.open && j.open) { prev.open = true; prev.reopens++; prev.reopenedAt = now; if (allowed(j.site)) reopened.push(j); state.events.push({ k: j.key, at: now }); }
     }
   }
   state.seeded[name] = true;
@@ -315,7 +317,7 @@ if (posts) {
   const seedP = Object.keys(state.posts).length === 0;
   const newP = posts.filter((p) => !state.posts[p.id]);
   state.posts = Object.fromEntries(posts.map((p) => [p.id, 1]));
-  if (!seedP && newP.length) {
+  if (!seedP && newP.length && allowed("iHappy")) {
     const byT = new Map();
     for (const p of newP) byT.set(p.title, [...(byT.get(p.title) ?? []), p]);
     const entries = [...byT];

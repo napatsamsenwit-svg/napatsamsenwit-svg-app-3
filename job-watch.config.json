@@ -589,5 +589,8 @@
     "04": 417,
     "05": 426
   },
-  "dailySummary": false
+  "dailySummary": false,
+  "alertSites": [
+    "Acadex"
+  ]
 }
