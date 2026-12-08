@@ -42,6 +42,7 @@ jobs:
           LOOP: ${{ github.event.schedule == '*/5 * * * *' && '1' || '' }}
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           LINE_TEST: ${{ inputs.test && '1' || '' }}
           LINE_DIGEST: ${{ inputs.digest && '1' || '' }}
           GH_EVENT: ${{ github.event_name }}

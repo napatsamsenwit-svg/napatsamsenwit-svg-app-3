@@ -179,6 +179,19 @@ async function broadcastMany(texts) {
     }
   }
 }
+// ---------- ส่ง Telegram (ฟรี ไม่จำกัด) ไปที่ช่องที่ตั้งไว้ใน config (telegramChannel) ----------
+const tgReady = () => Boolean(process.env.TELEGRAM_BOT_TOKEN && CFG.telegramChannel);
+async function tgSend(texts) {
+  for (const t of texts) {
+    const r = await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat_id: CFG.telegramChannel, text: t.slice(0, 4000), disable_web_page_preview: true }),
+    });
+    if (!r.ok) throw new Error(`Telegram ${r.status}: ${(await r.text()).slice(0, 150)}`);
+  }
+}
+
 async function lineQuota() {
   const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
   if (!token) return null;
@@ -448,8 +461,20 @@ if (pub.length) {
   if (q?.limit && q.used / q.limit >= 0.8 && !state.quotaWarn) { state.quotaWarn = true; outbox.push(`⚠️ โควตาข้อความ LINE เดือนนี้ใช้ไป ${q.used}/${q.limit} แล้ว ถ้าเต็มจะส่งถึงเพื่อนไม่ได้ ให้ลดจำนวนข้อความหรือเปลี่ยนแพ็กเกจ`); }
   if (q?.limit && q.used / q.limit < 0.5) delete state.quotaWarn;
 }
-if (outbox.length) await pushMany(outbox);
-if (pub.length) await broadcastMany(pub);
+// แจ้งงาน: ถ้าตั้ง Telegram แล้ว ส่งเข้าช่อง Telegram (ไม่กินโควตา LINE) ไม่งั้นส่ง LINE ถึงเพื่อนทุกคน
+// ถ้าส่งไม่ได้เลย ให้หยุดก่อนบันทึก รอบหน้าจะลองส่งงานเหล่านี้ใหม่ ไม่หายไปเฉย ๆ
+if (pub.length) {
+  if (tgReady()) await tgSend(pub);
+  else await broadcastMany(pub);
+}
+// ข้อความระบบ: ส่ง LINE ถึงเจ้าของ ถ้าไม่ได้ (เช่น โควตาหมด) ส่งเข้า Telegram แทน
+if (outbox.length) {
+  try { await pushMany(outbox); }
+  catch (e) {
+    console.error("ส่งข้อความระบบทาง LINE ไม่ได้:", e.message);
+    if (tgReady()) await tgSend(outbox.map((t) => `🔧 แจ้งเตือนระบบ\n${t}`)).catch((x) => console.error(x.message));
+  }
+}
 console.log(`ส่งแล้ว ${outbox.length + pub.length} ข้อความ (งานใหม่ ${fresh.length}, ที่ว่างกลับมา ${reopened.length})`);
 
 mkdirSync(".job-watch", { recursive: true });
