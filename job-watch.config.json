@@ -592,5 +592,6 @@
   "dailySummary": false,
   "alertSites": [
     "Acadex"
-  ]
+  ],
+  "telegramChannel": "1687772032"
 }
