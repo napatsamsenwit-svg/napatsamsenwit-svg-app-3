@@ -13,7 +13,7 @@ async function currentEpoch(supabase: { rpc: (fn: string) => PromiseLike<{ data:
   return v;
 }
 
-const PUBLIC_PATHS = ["/login", "/opengraph-image", "/icon", "/apple-icon", "/manifest.webmanifest", "/api/health", "/api/line"];
+const PUBLIC_PATHS = ["/login", "/opengraph-image", "/icon", "/apple-icon", "/manifest.webmanifest", "/api/health", "/api/line", "/api/acadex-probe"];
 
 export async function proxy(request: NextRequest) {
   if (!isSupabaseConfigured) return NextResponse.next();
