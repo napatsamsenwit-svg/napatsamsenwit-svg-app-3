@@ -347,7 +347,7 @@ const ev = process.env.GH_EVENT;
 if (process.env.MAC_AT) state.macAt = Number(process.env.MAC_AT) * 1000;
 else if (ev === "push" || !state.macAt) state.macAt = Date.now();
 const macAge = Date.now() - state.macAt;
-if (macAge > 25 * 60e3 && !state.macStale && ev === "schedule") {
+if (macAge > 10 * 60e3 && !state.macStale && ev === "schedule") {
   state.macStale = true;
   alerts.push(`⚠️ Mac ไม่ได้ส่งข้อมูล Acadex มา ${Math.round(macAge / 60e3)} นาทีแล้ว (เครื่องอาจหลับหรือปิด)\nAcadex หยุดอัปเดตจนกว่าจะเปิดเครื่อง (iHappy และ New Step ยังตรวจต่อตามปกติ)`);
 } else if (state.macStale && macAge < 15 * 60e3) {
