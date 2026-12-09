@@ -181,7 +181,18 @@ async function broadcastMany(texts) {
 }
 // ---------- ส่ง Telegram (ฟรี ไม่จำกัด) ไปที่ช่องที่ตั้งไว้ใน config (telegramChannel) ----------
 const tgReady = () => Boolean(process.env.TELEGRAM_BOT_TOKEN && CFG.telegramChannel);
+async function tgCall(method, body) {
+  const r = await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/${method}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.ok) throw new Error(`Telegram ${method} ${r.status}: ${String(j.description ?? "").slice(0, 150)}`);
+  return j.result;
+}
 async function tgSend(texts) {
+  const ids = [];
   for (const t of texts) {
     const r = await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
       method: "POST",
@@ -189,7 +200,9 @@ async function tgSend(texts) {
       body: JSON.stringify({ chat_id: CFG.telegramChannel, text: t.slice(0, 4000), disable_web_page_preview: true }),
     });
     if (!r.ok) throw new Error(`Telegram ${r.status}: ${(await r.text()).slice(0, 150)}`);
+    ids.push((await r.json()).result?.message_id);
   }
+  return ids;
 }
 
 async function lineQuota() {
@@ -285,11 +298,12 @@ if (process.env.LINE_TEST) {
 const now = new Date().toISOString();
 let state = existsSync(STATE) ? JSON.parse(readFileSync(STATE, "utf8")) : {};
 if (!state.jobs) state = { jobs: {}, seeded: {}, blocked: state.blocked ?? {}, events: [], reminders: {} }; // ย้ายจากแบบเก่า: รอบนี้เก็บค่าเริ่มต้นเงียบ ๆ
-state.events ??= []; state.reminders ??= {}; state.blocked ??= {}; state.failN ??= {}; state.posts ??= {};
+state.events ??= []; state.tgMsgs ??= []; state.reminders ??= {}; state.blocked ??= {}; state.failN ??= {}; state.posts ??= {};
 
 const norm = (x) => String(x).toLowerCase().replace(/\s/g, "");
 const allowed = (site) => !CFG.alertSites || CFG.alertSites.some((x) => norm(x) === norm(site)); // แจ้งเตือนเฉพาะเว็บที่เลือกไว้ใน config (alertSites)
-const fresh = [], reopened = [], alerts = [], pub = []; // alerts = ข้อความระบบ (ถึงเจ้าของคนเดียว), pub = แจ้งงาน (ถึงเพื่อนทุกคน)
+const fresh = [], reopened = [], alerts = [], pub = [], pubKeys = [];
+const addPub = (text, keys = []) => { pub.push(text); pubKeys.push(keys); }; // alerts = ข้อความระบบ (ถึงเจ้าของคนเดียว), pub = แจ้งงาน (ถึงเพื่อนทุกคน)
 results.forEach((res, i) => {
   const name = names[i];
   if (res.status === "rejected" || res.value.length < 20) {
@@ -336,9 +350,9 @@ if (posts) {
     const entries = [...byT];
     for (const [title, ps] of entries.slice(0, 8)) {
       const rs = reasons({ text: title.replace(/\//g, ", "), wageText: "" });
-      pub.push(`${rs.length ? `🚨🚨 ด่วน! iHappy เพิ่งโพสต์ (${rs.join(" + ")}) 🚨🚨` : "📝 iHappy เพิ่งโพสต์งานใหม่"}\n(ตารางงานอาจยังไม่อัปเดต รอสักพัก)\n\n${title}${ps.length > 1 ? ` · ${ps.length} ตำแหน่ง` : ""}\n${ps[0].link}${watchNotes(title.replace(/\//g, ", ")).map((n) => `\n📝 รีวิว/จุดเด่น: ${n}`).join("")}`);
+      addPub(`${rs.length ? `🚨🚨 ด่วน! iHappy เพิ่งโพสต์ (${rs.join(" + ")}) 🚨🚨` : "📝 iHappy เพิ่งโพสต์งานใหม่"}\n(ตารางงานอาจยังไม่อัปเดต รอสักพัก)\n\n${title}${ps.length > 1 ? ` · ${ps.length} ตำแหน่ง` : ""}\n${ps[0].link}${watchNotes(title.replace(/\//g, ", ")).map((n) => `\n📝 รีวิว/จุดเด่น: ${n}`).join("")}`);
     }
-    if (entries.length > 8) pub.push(`📝 iHappy โพสต์งานใหม่อีก ${entries.length - 8} รายการ ดูในเว็บ`);
+    if (entries.length > 8) addPub(`📝 iHappy โพสต์งานใหม่อีก ${entries.length - 8} รายการ ดูในเว็บ`);
   }
 }
 
@@ -353,6 +367,61 @@ if (macAge > 60 * 60e3 && !state.macStale && ev === "schedule") {
 } else if (state.macStale && macAge < 15 * 60e3) {
   delete state.macStale;
   alerts.push("✅ Mac กลับมาส่งข้อมูลปกติแล้ว");
+}
+
+// ---------- พิมพ์ "ระบบ" ในแชท Telegram: ตอบสถานะ + แก้ข้อความงานเดิมว่าเต็มหรือยัง ----------
+const CMDS = ["ระบบ", "ตรวจ", "สถานะ", "/status", "/start"];
+const ictTime = () => new Date().toLocaleString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+async function refreshOldMessages() {
+  let edited = 0, full = 0;
+  const when = ictTime();
+  for (const m of state.tgMsgs) {
+    const js = m.keys.map((k) => state.jobs[k]).filter(Boolean);
+    if (!js.length) continue;
+    const closed = js.filter((j) => !j.open).length;
+    full += closed;
+    const st = js.map((j) => (j.open ? "o" : "f")).join("");
+    if (st === m.st) continue; // สถานะไม่เปลี่ยน ไม่ต้องแก้
+    const head = js.length === 1
+      ? (js[0].open ? `🟢 ยังเปิดรับอยู่ (เช็กล่าสุด ${when})` : `🔴 เต็มแล้ว (เช็กล่าสุด ${when})`)
+      : `📌 สถานะล่าสุด (${when}): เปิด ${js.length - closed} · เต็ม ${closed}\n` + js.map((j) => `${j.open ? "🟢" : "🔴"} ${j.t}`).join("\n");
+    try {
+      await tgCall("editMessageText", { chat_id: CFG.telegramChannel, message_id: m.id, text: `${head}\n━━━━━━━━━━\n${m.text}`.slice(0, 4090), disable_web_page_preview: true });
+      m.st = st; edited++;
+    } catch (e) {
+      if (/not found|can't be edited/i.test(e.message)) m.dead = true; // ข้อความถูกลบไปแล้ว
+      else if (!/not modified/i.test(e.message)) console.error(e.message);
+    }
+  }
+  state.tgMsgs = state.tgMsgs.filter((m) => !m.dead);
+  return { edited, full, total: state.tgMsgs.reduce((n, m) => n + m.keys.length, 0) };
+}
+if (tgReady()) {
+  try {
+    const ups = await tgCall("getUpdates", { offset: (state.tgOffset ?? 0) + 1, timeout: 0, allowed_updates: ["message"] });
+    if (ups.length) state.tgOffset = ups.at(-1).update_id;
+    const asked = ups.some((u) => String(u.message?.chat?.id) === String(CFG.telegramChannel) && CMDS.includes((u.message?.text ?? "").trim().toLowerCase()));
+    if (asked) {
+      const r = await refreshOldMessages();
+      const cnt = (site) => { const a = okJobs.filter((j) => j.site === site); return `${site} เปิด ${a.filter((j) => j.open).length}/${a.length}`; };
+      const bad = Object.keys(state.blocked);
+      const macM = Math.round((Date.now() - state.macAt) / 60e3);
+      await tgCall("sendMessage", {
+        chat_id: CFG.telegramChannel,
+        text: [
+          bad.length || macM > 25 ? "🟡 ตอนนี้ระบบไม่หลุด แต่มีบางส่วนต้องดู" : "🟢 ตอนนี้ระบบไม่หลุด ทำงานปกติดี",
+          `🕒 เช็กเมื่อ ${ictTime()}`,
+          "",
+          ...(bad.length ? [`⚠️ อ่านเว็บไม่ได้: ${bad.join(", ")}`] : ["✅ อ่านข้อมูลทั้ง 3 เว็บได้ปกติ"]),
+          macM > 25 ? `⚠️ Mac ไม่ได้ส่งข้อมูล Acadex มา ${macM} นาที` : "✅ Mac ส่งข้อมูล Acadex ปกติ",
+          `📊 ${cnt("Acadex")} · ${cnt("iHappy")} · ${cnt("New Step")}`,
+          "",
+          `✏️ อัปเดตข้อความงานเดิมในแชทแล้ว ${r.edited} ข้อความ`,
+          `(งานที่เคยแจ้ง ${r.total} งาน ตอนนี้เต็มแล้ว ${r.full} งาน · ข้อความที่สถานะไม่เปลี่ยนจะไม่ถูกแก้)`,
+        ].join("\n"),
+      });
+    }
+  } catch (e) { console.error("เช็กคำสั่งจาก Telegram ไม่ได้:", e.message); }
 }
 
 // ---------- แจ้งเตือนทันที ----------
@@ -375,31 +444,31 @@ for (const [k, g] of groups) {
   const rs = [...new Set(g.flatMap(reasons))];
   const sites = [...new Set(g.map((j) => j.site))].join(" + ");
   if (rs.length) {
-    pub.push(`🚨🚨 ด่วน! งานใหม่ (${rs.join(" + ")}) 🚨🚨\n\n${g.map(fmt).join("\n\n")}${otherSites(g, k).length ? `\n\n${otherSites(g, k).join("\n")}` : ""}`);
+    addPub(`🚨🚨 ด่วน! งานใหม่ (${rs.join(" + ")}) 🚨🚨\n\n${g.map(fmt).join("\n\n")}${otherSites(g, k).length ? `\n\n${otherSites(g, k).join("\n")}` : ""}`, g.map((j) => j.key));
     single++;
   } else if (g.every(isLowWage) || flood) {
     lowBatch.push(...g);
   } else {
-    pub.push(`🆕 งานใหม่ (${sites})\n\n${g.map(fmt).join("\n\n")}${otherSites(g, k).length ? `\n\n${otherSites(g, k).join("\n")}` : ""}`);
+    addPub(`🆕 งานใหม่ (${sites})\n\n${g.map(fmt).join("\n\n")}${otherSites(g, k).length ? `\n\n${otherSites(g, k).join("\n")}` : ""}`, g.map((j) => j.key));
     single++;
   }
 }
 if (lowBatch.length && !flood) {
-  let msg = `🆕 งานใหม่ค่าแรงต่ำกว่า $${CFG.batchBelowWage} รวม ${lowBatch.length} งาน`;
+  let msg = `🆕 งานใหม่ค่าแรงต่ำกว่า $${CFG.batchBelowWage} รวม ${lowBatch.length} งาน`, ks = [];
   for (const j of lowBatch) {
     const item = `\n\n${fmt(j)}`;
-    if ((msg + item).length > 4800) { pub.push(msg); msg = "(ต่อ)"; }
-    msg += item;
+    if ((msg + item).length > 3800) { addPub(msg, ks); msg = "(ต่อ)"; ks = []; }
+    msg += item; ks.push(j.key);
   }
-  pub.push(msg);
+  addPub(msg, ks);
 } else if (lowBatch.length && flood) {
-  pub.push(`🆕 งานใหม่ที่ไม่ใช่งานสำคัญอีก ${lowBatch.length} งาน (ไม่ส่งรายละเอียด ดูในเว็บ)`);
+  addPub(`🆕 งานใหม่ที่ไม่ใช่งานสำคัญอีก ${lowBatch.length} งาน (ไม่ส่งรายละเอียด ดูในเว็บ)`);
 }
 
 // ที่ว่างหลุดกลับมา (งานที่เคยเต็มกลับมาเปิด เช่น มีคนถอนตัว)
 for (const j of reopened) {
   const rs = reasons(j);
-  pub.push(`${rs.length ? "🚨♻️ ที่ว่างหลุดกลับมา" : "♻️ ที่ว่างกลับมาเปิดอีกครั้ง"}${rs.length ? ` (${rs.join(" + ")}) ♻️🚨` : ""}\n\n${fmt(j)}`);
+  addPub(`${rs.length ? "🚨♻️ ที่ว่างหลุดกลับมา" : "♻️ ที่ว่างกลับมาเปิดอีกครั้ง"}${rs.length ? ` (${rs.join(" + ")}) ♻️🚨` : ""}\n\n${fmt(j)}`, [j.key]);
 }
 
 // ---------- สรุปรายวัน + เตือนวันสำคัญ (รันตอน 8 โมงเช้า) ----------
@@ -464,8 +533,11 @@ if (pub.length) {
 // แจ้งงาน: ถ้าตั้ง Telegram แล้ว ส่งเข้าช่อง Telegram (ไม่กินโควตา LINE) ไม่งั้นส่ง LINE ถึงเพื่อนทุกคน
 // ถ้าส่งไม่ได้เลย ให้หยุดก่อนบันทึก รอบหน้าจะลองส่งงานเหล่านี้ใหม่ ไม่หายไปเฉย ๆ
 if (pub.length) {
-  if (tgReady()) await tgSend(pub);
-  else await broadcastMany(pub);
+  if (tgReady()) {
+    const ids = await tgSend(pub);
+    ids.forEach((id, i) => { if (id && pubKeys[i].length) state.tgMsgs.push({ id, keys: pubKeys[i], text: pub[i].slice(0, 3800), st: "" }); });
+    state.tgMsgs = state.tgMsgs.slice(-150);
+  } else await broadcastMany(pub);
 }
 // ข้อความระบบ: ส่ง LINE ถึงเจ้าของ ถ้าไม่ได้ (เช่น โควตาหมด) ส่งเข้า Telegram แทน
 if (outbox.length) {
