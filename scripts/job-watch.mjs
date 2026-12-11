@@ -321,7 +321,13 @@ if (process.env.LINE_DIGEST) {
   process.exit(0);
 }
 
-if (process.env.LINE_TEST) {
+if (process.env.LINE_TEST && tgReady()) {
+  // ทดสอบ Telegram: ส่งงานด่วนตัวอย่าง 1 งาน แล้วเด้งเตือนครบ 10 ครั้ง แบบเดียวกับงานจริง
+  const fav = okJobs.find((j) => j.open && isFav(j)) ?? okJobs.find((j) => j.open);
+  const m = await tgCall("sendMessage", { chat_id: CFG.telegramChannel, text: `🧪 ทดสอบระบบ (ไม่ใช่งานจริง)\n🚨🚨 ด่วน! งานใหม่ 🚨🚨\n\n${fmt(fav)}`, disable_web_page_preview: true });
+  await tgRing(m.message_id, `ทดสอบ: ${fav.text.split("\n")[0].slice(0, 60)}`);
+  console.log("ทดสอบ Telegram: ส่งแล้ว", RING, "ครั้ง");
+} else if (process.env.LINE_TEST) {
   const sample = okJobs.filter((j) => j.open).slice(0, 3);
   const fav = okJobs.find((j) => j.open && isFav(j));
   await pushMany([
