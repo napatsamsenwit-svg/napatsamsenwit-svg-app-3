@@ -536,6 +536,16 @@ if (pub.length) {
   if (tgReady()) {
     const ids = await tgSend(pub);
     ids.forEach((id, i) => { if (id && pubKeys[i].length) state.tgMsgs.push({ id, keys: pubKeys[i], text: pub[i].slice(0, 3800), st: "" }); });
+    // งานด่วน (🚨): เด้งเตือนซ้ำอีก 4 ครั้ง รวม 5 ครั้ง กดที่ข้อความเตือนแล้วจะพาไปที่งานนั้น
+    const RING = CFG.urgentRings ?? 5;
+    for (const [i, t] of pub.entries()) {
+      if (!t.startsWith("🚨") || !ids[i]) continue;
+      const name = (t.split("\n\n")[1] ?? "").split("\n")[0].replace(/^\[[^\]]+\]\s*/, "").slice(0, 80);
+      for (let n = 2; n <= RING; n++) {
+        await new Promise((r) => setTimeout(r, 1500));
+        await tgCall("sendMessage", { chat_id: CFG.telegramChannel, text: `🚨 ด่วน! (${n}/${RING}) ${name}`, reply_to_message_id: ids[i] }).catch((e) => console.error(e.message));
+      }
+    }
     state.tgMsgs = state.tgMsgs.slice(-150);
   } else await broadcastMany(pub);
 }
