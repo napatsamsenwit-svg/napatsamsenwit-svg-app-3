@@ -1,11 +1,11 @@
-// ตัวรับข้อความจาก LINE: พิมพ์ "ตรวจ" แล้วบอทตอบสถานะระบบแจ้งเตือนงาน
+// ตัวรับข้อความจาก LINE: พิมพ์ "ระบบ" หรือ "ตรวจ" แล้วบอทตอบสถานะระบบแจ้งเตือนงาน
 // ใช้แค่ข้อมูลสาธารณะของ GitHub (ไม่แตะฐานข้อมูลหรือข้อมูลผู้ใช้ของแอป)
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 export const dynamic = "force-dynamic";
 
 const REPO = "napatsamsenwit-svg/napatsamsenwit-svg-app-3";
-const COMMANDS = ["ตรวจ", "ตรวจสอบ", "สถานะ", "check", "status"];
+const COMMANDS = ["ระบบ", "ตรวจ", "ตรวจสอบ", "สถานะ", "check", "status"];
 
 type Job = { s?: string; open?: boolean };
 type Run = { status: string; conclusion: string | null; created_at: string; updated_at: string };
@@ -35,7 +35,7 @@ async function buildStatus(): Promise<string> {
   const lines: string[] = [];
 
   if (!wf || !runs || !state) {
-    return "⚠️ ตรวจไม่สำเร็จ: เชื่อมต่อ GitHub ไม่ได้ในตอนนี้ ลองพิมพ์ \"ตรวจ\" อีกครั้งใน 1 นาที ถ้ายังเป็นอีก ให้บอก Claude";
+    return "⚠️ ตรวจไม่สำเร็จ: เชื่อมต่อ GitHub ไม่ได้ในตอนนี้ ยังบอกไม่ได้ว่าหลุดไหม ลองพิมพ์ \"ระบบ\" อีกครั้งใน 1 นาที ถ้ายังเป็นอีก ให้บอก Claude";
   }
 
   // 1) ตัวตั้งเวลาของ GitHub
@@ -72,7 +72,12 @@ async function buildStatus(): Promise<string> {
   };
   lines.push(`📊 ${count("Acadex")} · ${count("iHappy")} · ${count("New Step")}`);
 
-  const head = problems.length ? "⚠️ ระบบมีจุดที่ต้องดู" : "✅ ระบบปกติดี";
+  const down = problems.some((p) => p.startsWith("❌")) || (!running && (!lastDone || minutesAgo(lastDone.updated_at) > 30));
+  const head = down
+    ? "🔴 ตอนนี้ระบบหลุด: หยุดตรวจงานอยู่"
+    : problems.length
+      ? "🟡 ตอนนี้ระบบไม่หลุด แต่มีบางส่วนต้องดู"
+      : "🟢 ตอนนี้ระบบไม่หลุด ทำงานปกติดี";
   return [head, "", ...problems, ...(problems.length ? [""] : []), ...lines, "", "ถ้าเงียบผิดปกติ บอก Claude ให้เข้าไปแก้ได้เลย"].join("\n");
 }
 

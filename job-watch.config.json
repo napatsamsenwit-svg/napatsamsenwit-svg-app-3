@@ -6,6 +6,7 @@
   "minWageAbove": 18,
   "batchBelowWage": 16,
   "maxIndividualAlerts": 40,
+  "urgentRings": 10,
   "watch": [
     {
       "pattern": "49th state brewing",
