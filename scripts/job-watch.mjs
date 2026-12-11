@@ -145,7 +145,9 @@ const empKey = (j) => {
 };
 
 // ---------- ส่ง LINE ----------
+// ใช้ Telegram อย่างเดียว: ถ้าตั้ง Telegram ไว้ ทุกข้อความ (ระบบ สรุปรายวัน เตือนพัง) ส่งเข้า Telegram ไม่ส่ง LINE
 async function pushMany(texts) {
+  if (tgReady()) return tgSend(texts);
   const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
   const to = process.env.LINE_USER_ID;
   for (let i = 0; i < texts.length; i += 5) {
@@ -217,7 +219,7 @@ async function tgSend(texts) {
 
 async function lineQuota() {
   const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
-  if (!token) return null;
+  if (!token || tgReady()) return null;
   try {
     const H = { authorization: `Bearer ${token}` };
     const q = await (await fetch("https://api.line.me/v2/bot/message/quota", { headers: H })).json();
