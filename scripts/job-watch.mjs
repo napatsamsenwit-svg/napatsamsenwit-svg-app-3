@@ -2,6 +2,7 @@
 // ใช้: node scripts/job-watch.mjs   (ต้องมี LINE_CHANNEL_ACCESS_TOKEN และ LINE_USER_ID ถ้าจะส่งจริง)
 // เกณฑ์ต่าง ๆ (รัฐ ค่าแรง รายชื่อเฝ้า วันสำคัญ) อยู่ใน job-watch.config.json
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { spawn } from "node:child_process";
 
 const CFG = JSON.parse(readFileSync("job-watch.config.json", "utf8"));
 const STATE = process.env.STATE_FILE ?? ".job-watch/seen.json";
@@ -247,6 +248,11 @@ if (process.argv.includes("--fetch-acadex")) {
       const was = new Map(prevFeed.map((j) => [j.key, j.open]));
       for (const j of jobs) if (!j.open) delete fast[j.key]; // เต็มแล้ว: ถ้ากลับมาเปิดอีกจะแจ้งไวใหม่
       const hot = jobs.filter((j) => j.open && was.get(j.key) !== true && !fast[j.key] && reasons(j).length);
+      // เปิดหน้างานบน Mac ทันที (เบราว์เซอร์หลักของเครื่อง) + เสียงเตือน ไม่ต้องรอกดลิงก์ในมือถือ
+      if (process.platform === "darwin" && CFG.macOpenPage !== false) {
+        for (const j of hot.slice(0, 5)) spawn("open", [j.link], { detached: true, stdio: "ignore" }).unref();
+        if (hot.length) spawn("afplay", ["/System/Library/Sounds/Sosumi.aiff"], { detached: true, stdio: "ignore" }).unref();
+      }
       for (const j of hot.slice(0, 5)) {
         const head = was.has(j.key) ? "🚨♻️ ที่ว่างหลุดกลับมา" : "🚨🚨 ด่วน! งานใหม่";
         try {
