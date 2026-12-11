@@ -191,6 +191,15 @@ async function tgCall(method, body) {
   if (!r.ok || !j.ok) throw new Error(`Telegram ${method} ${r.status}: ${String(j.description ?? "").slice(0, 150)}`);
   return j.result;
 }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const RING = CFG.urgentRings ?? 10;
+// เด้งเตือนซ้ำให้ครบ RING ครั้ง (ข้อความแรกนับเป็นครั้งที่ 1) กดข้อความสั้นแล้วพาไปที่ข้อความงาน
+async function tgRing(replyTo, name, from = 2) {
+  for (let n = from; n <= RING; n++) {
+    await sleep(1100);
+    await tgCall("sendMessage", { chat_id: CFG.telegramChannel, text: `🚨 ด่วน! (${n}/${RING}) ${name}`, reply_to_message_id: replyTo }).catch((e) => console.error(e.message));
+  }
+}
 async function tgSend(texts) {
   const ids = [];
   for (const t of texts) {
@@ -228,8 +237,27 @@ if (process.argv.includes("--fetch-acadex")) {
   try {
     const jobs = await acadexFetch();
     if (jobs.length < 20) throw new Error(`เจอแค่ ${jobs.length} งาน หน้าเว็บอาจเปลี่ยน`);
+    // ⚡ แจ้งด่วนจาก Mac ทันที (ไม่ต้องรอ GitHub ~1 นาที): งานสำคัญที่เพิ่งเปิดหรือเพิ่งขึ้นใหม่
+    const prevFeed = (() => { try { return JSON.parse(readFileSync(FEED, "utf8")); } catch { return null; } })();
+    const prevSt = (() => { try { return JSON.parse(readFileSync(FEED_STATUS, "utf8")); } catch { return {}; } })();
+    const fast = Object.fromEntries(Object.entries(prevSt.fast ?? {}).filter(([, t]) => Date.now() - t < 60 * 60e3));
+    const tokFile = `${process.env.HOME}/.jobwatch-telegram`;
+    if (!process.env.TELEGRAM_BOT_TOKEN && existsSync(tokFile)) process.env.TELEGRAM_BOT_TOKEN = readFileSync(tokFile, "utf8").trim();
+    if (prevFeed?.length >= 20 && tgReady()) {
+      const was = new Map(prevFeed.map((j) => [j.key, j.open]));
+      for (const j of jobs) if (!j.open) delete fast[j.key]; // เต็มแล้ว: ถ้ากลับมาเปิดอีกจะแจ้งไวใหม่
+      const hot = jobs.filter((j) => j.open && was.get(j.key) !== true && !fast[j.key] && reasons(j).length);
+      for (const j of hot.slice(0, 5)) {
+        const head = was.has(j.key) ? "🚨♻️ ที่ว่างหลุดกลับมา" : "🚨🚨 ด่วน! งานใหม่";
+        try {
+          const m = await tgCall("sendMessage", { chat_id: CFG.telegramChannel, text: `${head} (${reasons(j).join(" + ")}) 🚨\n⚡ แจ้งไวจาก Mac รีบกดสมัครเลย\n\n${fmt(j)}`, disable_web_page_preview: true });
+          fast[j.key] = Date.now();
+          await tgRing(m.message_id, j.text.split("\n")[0].slice(0, 80));
+        } catch (e) { console.error("แจ้งด่วนจาก Mac ไม่ได้:", e.message); }
+      }
+    }
     writeFileSync(FEED, JSON.stringify(jobs));
-    setStatus({ ok: true });
+    setStatus({ ok: true, ...(Object.keys(fast).length ? { fast } : {}) });
     console.log(`acadex: ดึงได้ ${jobs.length} งาน`);
   } catch (e) {
     setStatus({ ok: false, error: String(e.message ?? e) });
@@ -536,15 +564,12 @@ if (pub.length) {
   if (tgReady()) {
     const ids = await tgSend(pub);
     ids.forEach((id, i) => { if (id && pubKeys[i].length) state.tgMsgs.push({ id, keys: pubKeys[i], text: pub[i].slice(0, 3800), st: "" }); });
-    // งานด่วน (🚨): เด้งเตือนซ้ำอีก 4 ครั้ง รวม 5 ครั้ง กดที่ข้อความเตือนแล้วจะพาไปที่งานนั้น
-    const RING = CFG.urgentRings ?? 5;
+    // งานด่วน (🚨): เด้งเตือนซ้ำจนครบ 10 ครั้ง ยกเว้นงานที่ Mac แจ้งไวไปแล้ว (กันเด้งซ้ำ 20 ครั้ง)
+    const macFast = (() => { try { return JSON.parse(readFileSync(FEED_STATUS, "utf8")).fast ?? {}; } catch { return {}; } })();
     for (const [i, t] of pub.entries()) {
       if (!t.startsWith("🚨") || !ids[i]) continue;
-      const name = (t.split("\n\n")[1] ?? "").split("\n")[0].replace(/^\[[^\]]+\]\s*/, "").slice(0, 80);
-      for (let n = 2; n <= RING; n++) {
-        await new Promise((r) => setTimeout(r, 1500));
-        await tgCall("sendMessage", { chat_id: CFG.telegramChannel, text: `🚨 ด่วน! (${n}/${RING}) ${name}`, reply_to_message_id: ids[i] }).catch((e) => console.error(e.message));
-      }
+      if (pubKeys[i].length && pubKeys[i].every((k) => macFast[k])) continue;
+      await tgRing(ids[i], (t.split("\n\n")[1] ?? "").split("\n")[0].replace(/^\[[^\]]+\]\s*/, "").slice(0, 80));
     }
     state.tgMsgs = state.tgMsgs.slice(-150);
   } else await broadcastMany(pub);

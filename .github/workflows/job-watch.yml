@@ -35,7 +35,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: ตรวจงาน (วนทุก 2 นาทีเมื่อเริ่มจากตัวตั้งเวลา)
+      - name: ตรวจงาน (วนทุก 1 นาทีเมื่อเริ่มจากตัวตั้งเวลา)
         run: bash scripts/loop.sh
         env:
           GH_TOKEN: ${{ github.token }}
