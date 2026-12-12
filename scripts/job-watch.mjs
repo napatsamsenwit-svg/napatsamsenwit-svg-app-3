@@ -469,6 +469,28 @@ if (tgReady()) {
 // ---------- แจ้งเตือนทันที ----------
 const outbox = [...alerts];
 
+// รายงานประจำวันสั้น ๆ ทุกเช้า (หลัง 8 โมงเวลาไทย = 9 โมงเวลาจีน) ให้รู้ว่าระบบยังไม่หลุด แม้ไม่มีงานใหม่
+{
+  const ict = new Date(Date.now() + 7 * 3600e3), day = ict.toISOString().slice(0, 10);
+  if (CFG.heartbeat !== false && ict.getUTCHours() >= 8 && state.hbDay !== day) {
+    state.hbDay = day;
+    const cnt = (site) => { const a = okJobs.filter((j) => j.site === site); return `${site} เปิด ${a.filter((j) => j.open).length}/${a.length}`; };
+    const newDay = Object.values(state.jobs).filter((x) => x.tracked && Date.parse(x.first) > Date.now() - DAY).length;
+    const back = state.events.filter((e) => Date.parse(e.at) > Date.now() - DAY).length;
+    const macM = Math.round((Date.now() - state.macAt) / 60e3);
+    const bad = Object.keys(state.blocked);
+    outbox.push([
+      `${bad.length || macM > 25 ? "🟡" : "🟢"} รายงานประจำวัน ${day}: ระบบยังทำงานอยู่`,
+      macM > 25 ? `⚠️ Mac เงียบไป ${macM} นาที (Acadex จะไม่ถูกตรวจจนกว่า Mac จะกลับมา)` : "✅ Mac ทำงานปกติ",
+      bad.length ? `⚠️ อ่านเว็บไม่ได้: ${bad.join(", ")}` : "✅ อ่านได้ครบ 3 เว็บ",
+      `📊 ${cnt("Acadex")} · ${cnt("iHappy")} · ${cnt("New Step")}`,
+      `🆕 งานใหม่ 24 ชม.: ${newDay} · ♻️ ที่ว่างกลับมา: ${back}`,
+      "",
+      "ถ้าเช้าไหนไม่มีข้อความนี้ แปลว่าระบบอาจหลุด พิมพ์ \"ระบบ\" เพื่อเช็ก",
+    ].join("\n"));
+  }
+}
+
 // รวมงานของนายจ้างเดียวกันที่ลงหลายเว็บในรอบเดียวเป็นข้อความเดียว
 const groups = new Map();
 for (const j of fresh) {
